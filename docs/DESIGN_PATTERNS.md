@@ -11,7 +11,7 @@ uses the same response fields and IDs for existing entries.
 | Simple Factory | `WorkspaceStarterKitFactory`, `StarterProject` | Prepare the project and task plan for a new workspace |
 | Observer | Spring `ApplicationEventPublisher`, `ProjectEvent`, `NotificationListener` | Create assignee notifications in the publishing transaction |
 | Strategy | `AssignmentStrategy`, `WorkloadStrategy`, `RoundRobinStrategy`, `TaskAssignmentService` | Select a task assignee using the requested algorithm |
-| State | `TaskStateMachine`, `TaskState` | Let the current task state validate its next move |
+| State | `TaskStateMachine`, `TaskState`, `TodoState`, `InProgressState`, `BlockedState`, `InReviewState`, `DoneState` | Let the current task state validate its next move |
 | Command | `TaskCommandInvoker`, assignment, status and deletion commands | Undo a committed task operation |
 | Builder | `ProjectReportBuilder`, `ReportSection` | Assemble the sections a user picked for a project export |
 
@@ -78,13 +78,15 @@ still be edited, assigned or deleted under the existing permissions. Status
 changes during task creation, task edits and the status endpoint use the same
 rules. Status changes and subtask writes acquire the same parent task row lock.
 
-In an interview, explain that the state machine looks up a reusable state object
-for the persisted status. That object decides what the task may do next. TODO
-checks dependencies and IN_PROGRESS and IN_REVIEW check the subtask list at
-their respective checkpoints. The task service and Command own persistence.
-Undo restores the recorded prior status after checking the current status and
-the original dependency rule. It does not replay a forward transition or
-overwrite later changes to subtasks. No database columns were added.
+`TaskStatus` is the enum stored on the task. `TaskState` defines a single
+validation method. Each status has its own class implementing that method.
+`TaskStateMachine` looks up the class for the current status, asks it to
+validate the move, and changes the status if validation succeeds. For example,
+`TodoState` allows IN_PROGRESS only when all dependencies are done.
+
+The task service and status command save the task. Undo restores the recorded
+prior status if the task still has the status set by the command. It checks
+dependencies when restoring IN_PROGRESS and preserves later subtask edits.
 
 ## Project reports
 

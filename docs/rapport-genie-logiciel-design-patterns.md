@@ -899,7 +899,10 @@ Sans pattern State, les regles de transition seraient dispersees dans le service
 
 ### Solution
 
-Le pattern **State** donne a chaque statut sa propre classe qui sait vers quels statuts il peut evoluer.
+`TaskStatus` reste l'enum stocke en base. Le pattern **State** donne a chaque
+statut sa propre classe, qui valide la transition demandee. `TodoState` verifie
+les dependances avant le demarrage. `InProgressState` et `InReviewState`
+verifient la checklist avant la revue et la fin de la tache.
 
 ### Diagramme de classes
 
@@ -907,8 +910,7 @@ Le pattern **State** donne a chaque statut sa propre classe qui sait vers quels 
 classDiagram
     class TaskState {
       <<interface>>
-      + canTransitionTo(TaskStatus) boolean
-      + handle(Task, TaskStatus, TaskRepository) void
+      + validateTransition(Task, TaskStatus) void
     }
     class TodoState
     class InProgressState
@@ -916,9 +918,8 @@ classDiagram
     class InReviewState
     class DoneState
     class TaskStateMachine {
-      - TaskDependencyService dependencyService
-      + getCurrentState(Task) TaskState
-      + transition(Task, TaskStatus, TaskRepository) void
+      + transition(Task, TaskStatus) void
+      + undoTransition(Task, TaskStatus, TaskStatus) void
     }
     TaskState <|.. TodoState
     TaskState <|.. InProgressState
@@ -931,20 +932,15 @@ classDiagram
 ### Code essentiel
 
 ```java
-public void transition(Task task, TaskStatus target, TaskRepository repo) {
-    TaskState currentState = getCurrentState(task);
-    if (!currentState.canTransitionTo(target)) {
-        throw new IllegalStateException(
-            "Invalid transition: " + task.getStatus() + " -> " + target);
-    }
-    if (task.getStatus() == TaskStatus.TODO && target == TaskStatus.IN_PROGRESS
-            && !dependencyService.canStart(task)) {
-        throw new IllegalStateException(
-            "Cannot start task: unfinished dependencies exist");
-    }
-    currentState.handle(task, target, repo);
+public void transition(Task task, TaskStatus target) {
+    TaskState currentState = STATES.get(task.getStatus());
+    currentState.validateTransition(task, target);
+    task.setStatus(target);
 }
 ```
+
+La machine choisit la classe qui correspond au statut courant. Le service ou
+la commande enregistre la tache apres validation.
 
 ### Probleme resolu dans TeamSync
 
@@ -1250,7 +1246,6 @@ Patterns impliques :
 sequenceDiagram
     actor User
     participant Controller as TaskController
-    participant Proxy as TaskServiceProxy
     participant Service as TaskService
     participant Invoker as TaskCommandInvoker
     participant Command as ChangeStatusCommand
@@ -1258,13 +1253,13 @@ sequenceDiagram
     participant Repo as TaskRepository
 
     User->>Controller: PUT /tasks/{id}/status
-    Controller->>Proxy: changeStatus(id, targetStatus, userId)
-    Proxy->>Service: delegate.changeStatus(...)
+    Controller->>Service: changeStatus(id, targetStatus, userId)
+    Service->>Repo: findForUpdate(id)
     Service->>Invoker: execute(userId, command)
     Invoker->>Command: execute()
-    Command->>State: transition(task, targetStatus, repo)
-    State->>Repo: save(task)
-    Invoker-->>Service: history updated
+    Command->>State: transition(task, targetStatus)
+    Command->>Repo: save(task)
+    Invoker-->>Service: schedule history update after commit
     Service-->>Controller: TaskResponseDTO
 ```
 

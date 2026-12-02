@@ -68,6 +68,17 @@ class TaskStateMachineTests {
                 .isInstanceOf(IllegalStateException.class).hasMessage("Invalid transition: TODO → null");
     }
 
+    @Test void undoCanRestoreReviewWithoutReplayingItsChecklistValidation() {
+        Subtask checklistItem = Subtask.builder().title("Finish verification").build();
+        Task task = Task.builder().status(TaskStatus.IN_REVIEW).subtasks(List.of(checklistItem)).build();
+
+        machine.transition(task, TaskStatus.IN_PROGRESS);
+        machine.undoTransition(task, TaskStatus.IN_PROGRESS, TaskStatus.IN_REVIEW);
+
+        assertThat(task.getStatus()).isEqualTo(TaskStatus.IN_REVIEW);
+        assertThat(checklistItem.isCompleted()).isFalse();
+    }
+
     @Test void reviewAndCompletionCheckTheCurrentSubtaskChecklist() {
         Subtask checklistItem = Subtask.builder().title("Test the change").build();
         Task task = Task.builder().status(TaskStatus.IN_PROGRESS).subtasks(List.of(checklistItem)).build();

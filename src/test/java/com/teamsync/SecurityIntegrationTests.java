@@ -772,6 +772,11 @@ class SecurityIntegrationTests {
             assertThat(entry.has("id") && entry.has("category") && entry.has("package") && entry.has("purpose")).isTrue();
             assertThat(entry.path("keyClasses").isArray()).isTrue();
         });
+        JsonNode stateClasses = catalogue.stream().filter(entry -> entry.path("id").asInt() == 11)
+                .findFirst().orElseThrow().path("keyClasses");
+        assertThat(stateClasses).extracting(JsonNode::asText)
+                .containsExactly("TaskStateMachine", "TaskState", "TodoState", "InProgressState",
+                        "BlockedState", "InReviewState", "DoneState");
     }
 
     @ParameterizedTest @ValueSource(strings = {"SOFTWARE_DEVELOPMENT", "UNIVERSITY_PROJECT", "EVENT_PLANNING"})
