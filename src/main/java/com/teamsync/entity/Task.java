@@ -23,7 +23,6 @@ import java.util.UUID;
 @NoArgsConstructor
 @AllArgsConstructor
 public class Task {
-    public static final int MAX_TITLE_LENGTH = 100;
 
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
@@ -80,24 +79,4 @@ public class Task {
 
     @UpdateTimestamp
     private LocalDateTime updatedAt;
-
-    public Task copyForDuplication() {
-        String suffix = " copy";
-        int titleEnd = Math.min(title.length(), MAX_TITLE_LENGTH - suffix.length());
-        if (titleEnd < title.length() && Character.isHighSurrogate(title.charAt(titleEnd - 1))) {
-            titleEnd--;
-        }
-        Task copy = Task.builder()
-                .title(title.substring(0, titleEnd) + suffix)
-                .description(description)
-                .priority(priority)
-                .project(project)
-                .status(TaskStatus.TODO)
-                .build();
-
-        for (Subtask subtask : subtasks) {
-            copy.getSubtasks().add(Subtask.builder().title(subtask.getTitle()).task(copy).completed(false).build());
-        }
-        return copy;
-    }
 }

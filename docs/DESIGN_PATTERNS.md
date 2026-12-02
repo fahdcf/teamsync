@@ -7,34 +7,13 @@ uses the same response fields and IDs for existing entries.
 | Pattern | Main classes | Product behavior |
 | --- | --- | --- |
 | Singleton | `AppLogger` | Shared application logging |
-| Prototype | `Task.copyForDuplication()`, `Subtask` | Reuse a task and its checklist as the starting point for a new task |
+| Prototype | `CloneableTask`, `TaskTemplate` | Copy a task template into a new task |
 | Simple Factory | `WorkspaceStarterKitFactory`, `StarterProject` | Prepare the project and task plan for a new workspace |
 | Observer | Spring `ApplicationEventPublisher`, `ProjectEvent`, `NotificationListener` | Create assignee notifications in the publishing transaction |
 | Strategy | `AssignmentStrategy`, `WorkloadStrategy`, `RoundRobinStrategy`, `TaskAssignmentService` | Select a task assignee using the requested algorithm |
 | State | `TaskStateMachine`, `TaskState` | Let the current task state validate its next move |
 | Command | `TaskCommandInvoker`, assignment, status and deletion commands | Undo a committed task operation |
 | Builder | `ProjectReportBuilder`, `ReportSection` | Assemble the sections a user picked for a project export |
-
-## Task duplication
-
-In task details, **Duplicate task** sends `POST /tasks/{id}/duplicate` and opens
-the returned task. The service checks the existing task management permission.
-It locks the source task, asks `Task.copyForDuplication()` for a copy, then uses
-the same save path as regular task creation. The project lock keeps concurrent
-creates and duplicates from allocating the same identifier or position.
-
-The copy stays in the same project and keeps the description and priority. Its
-title ends in ` copy`. Long titles are shortened to fit the 100-character limit.
-The new task starts in TODO with an empty assignee and deadline. Every subtask gets
-a new object, keeps its title and points to the new task. Subtask completion,
-assignees and deadlines start empty or incomplete. JPA assigns fresh IDs and
-timestamps and saves the checklist with the parent in one transaction. Comments,
-dependencies and history stay on the source. The copy gets its own creation audit.
-
-In an interview, explain that the source task is the prototype. Its copy method
-creates a new task and a new subtask for every checklist item. Editing one copy
-then affects only its own rows. Creating a task from a saved template reads the
-template fields directly and uses the regular create path.
 
 ## Starter kits
 

@@ -58,11 +58,13 @@ public class TaskTemplateService {
                 .orElseThrow(() -> new NoSuchElementException("Template not found: " + templateId));
 
         if (!projectId.equals(template.getProjectId())) throw new IllegalArgumentException("Template must belong to the destination project");
+        TaskTemplate cloned = (TaskTemplate) template.cloneTask();
+
         TaskRequestDTO request = new TaskRequestDTO();
-        request.setTitle(template.getTitle());
-        request.setDescription(template.getDescription());
-        request.setPriority(template.getPriority());
-        request.setDueDate(LocalDate.now().plusDays(template.getDefaultDueDays()));
+        request.setTitle(cloned.getTitle());
+        request.setDescription(cloned.getDescription());
+        request.setPriority(cloned.getPriority());
+        request.setDueDate(LocalDate.now().plusDays(cloned.getDefaultDueDays()));
 
         return taskService.create(projectId, request);
     }

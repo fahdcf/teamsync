@@ -23,9 +23,7 @@
       <div class="td-options-wrap">
         <button class="td-icon-btn" type="button" aria-label="Task options" (click)="toggleOptionsMenu()">...</button>
         <div class="td-options-menu" *ngIf="showOptionsMenu">
-          <button type="button" [disabled]="!task.canManage || isDuplicatingTask" (click)="duplicateTask()">
-            {{ isDuplicatingTask ? 'Duplicating…' : 'Duplicate task' }}
-          </button>
+          <button type="button" [disabled]="!task.canManage" (click)="duplicateTask()">Duplicate task</button>
           <button type="button" [disabled]="!task.canManage" (click)="saveTaskAsTemplate()">Save as template</button>
           <label class="td-options-field">
             <span>Dependency task ID</span>

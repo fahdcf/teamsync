@@ -77,10 +77,6 @@ export class TaskService {
     return this.http.post<Task>(`${this.base}/projects/${projectId}/tasks`, req);
   }
 
-  duplicate(id: string): Observable<Task> {
-    return this.http.post<Task>(`${this.base}/tasks/${id}/duplicate`, null);
-  }
-
   update(id: string, req: Partial<CreateTaskRequest>): Observable<Task> {
     return this.http.put<Task>(`${this.base}/tasks/${id}`, req);
   }

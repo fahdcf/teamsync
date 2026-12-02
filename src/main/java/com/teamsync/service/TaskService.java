@@ -96,8 +96,10 @@ public class TaskService {
         Task task = Task.builder()
                 .title(request.getTitle())
                 .description(request.getDescription())
+                .taskIdentifier(generateTaskIdentifier(project))
                 .priority(request.getPriority() != null ? request.getPriority() : TaskPriority.MEDIUM)
                 .status(TaskStatus.TODO)
+                .position(nextPosition(project))
                 .project(project)
                 .assignee(assignee)
                 .dueDate(request.getDueDate())
@@ -105,21 +107,6 @@ public class TaskService {
 
         if (request.getStatus() != null && request.getStatus() != TaskStatus.TODO)
             stateMachine.transition(task, request.getStatus());
-        return saveNewTask(task);
-    }
-
-    @PreAuthorize("@permissions.manageTask(#id)")
-    public TaskResponseDTO duplicate(UUID id) {
-        Task copy = getTaskForUpdate(id).copyForDuplication();
-        validateTitle(copy.getTitle());
-        return saveNewTask(copy);
-    }
-
-    private TaskResponseDTO saveNewTask(Task task) {
-        // Serialize identifier and position allocation for new tasks in this project.
-        Project project = projectRepository.findForUpdate(task.getProject().getId()).orElseThrow();
-        task.setTaskIdentifier(generateTaskIdentifier(project));
-        task.setPosition(nextPosition(project));
         Task saved = taskRepository.save(task);
         activityLogService.log(permissions.currentUser(), "TASK_CREATED", "TASK", saved.getId());
         return toDTO(saved);
@@ -257,14 +244,9 @@ public class TaskService {
     }
 
     private void validateRequest(TaskRequestDTO request, Project project) {
-        validateTitle(request.getTitle());
-        permissions.validateAssignee(project, request.getAssigneeId());
-    }
-
-    private void validateTitle(String title) {
-        if (title == null || title.isBlank() || title.length() > Task.MAX_TITLE_LENGTH) {
+        if (request.getTitle() == null || request.getTitle().isBlank() || request.getTitle().length() > 100)
             throw new IllegalArgumentException("Task title must contain 1 to 100 characters");
-        }
+        permissions.validateAssignee(project, request.getAssigneeId());
     }
 
     private Task getTaskForUpdate(UUID id) {
@@ -296,16 +278,12 @@ public class TaskService {
             prefix = String.format("%-3s", prefix).replace(' ', 'X');
         }
         long nextNumber = taskRepository.countByProject(project) + 1;
-        String identifier = prefix + "-" + nextNumber;
-        while (taskRepository.existsByProjectAndTaskIdentifier(project, identifier)) {
-            identifier = prefix + "-" + ++nextNumber;
-        }
-        return identifier;
+        return prefix + "-" + nextNumber;
     }
 
     private int nextPosition(Project project) {
-        Task last = taskRepository.findTopByProjectAndPositionIsNotNullOrderByPositionDesc(project);
-        if (last == null) {
+        Task last = taskRepository.findTopByProjectOrderByPositionDesc(project);
+        if (last == null || last.getPosition() == null) {
             return (int) taskRepository.countByProject(project);
         }
         return last.getPosition() + 1;
