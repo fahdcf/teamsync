@@ -79,4 +79,19 @@ public class Task {
 
     @UpdateTimestamp
     private LocalDateTime updatedAt;
+
+    public Task copyForProject(Project newProject, int newPosition) {
+        Task copy = Task.builder()
+                .title(title)
+                .description(description)
+                .priority(priority)
+                .project(newProject)
+                .position(newPosition)
+                .taskIdentifier(newProject.taskIdentifier(newPosition + 1L))
+                .build();
+        for (Subtask subtask : subtasks) {
+            copy.getSubtasks().add(Subtask.builder().title(subtask.getTitle()).task(copy).build());
+        }
+        return copy;
+    }
 }

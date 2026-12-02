@@ -5,6 +5,7 @@ import java.util.Optional;
 import org.springframework.data.jpa.repository.Query;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.EntityGraph;
 import com.teamsync.entity.Project;
 import com.teamsync.entity.Task;
 import com.teamsync.entity.User;
@@ -23,6 +24,10 @@ public interface TaskRepository extends JpaRepository<Task, UUID>, JpaSpecificat
     @Query("select t from Task t where t.id = :id")
     Optional<Task> findForUpdate(@Param("id") UUID id);
     List<Task> findByProject(Project project);
+
+    @EntityGraph(attributePaths = "subtasks")
+    List<Task> findAllByProject(Project project);
+
     List<Task> findByAssignee(User assignee);
 
     @Query("select t.assignee.id as assigneeId, count(t) as taskCount from Task t "

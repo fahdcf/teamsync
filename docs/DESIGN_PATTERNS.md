@@ -7,13 +7,38 @@ uses the same response fields and IDs for existing entries.
 | Pattern | Main classes | Product behavior |
 | --- | --- | --- |
 | Singleton | `AppLogger` | Shared application logging |
-| Prototype | `CloneableTask`, `TaskTemplate` | Copy a task template into a new task |
+| Prototype | `Project`, `Task`, `Subtask` | Reuse an existing project and its checklists as the starting point for new work |
 | Simple Factory | `WorkspaceStarterKitFactory`, `StarterProject` | Prepare the project and task plan for a new workspace |
 | Observer | Spring `ApplicationEventPublisher`, `ProjectEvent`, `NotificationListener` | Create assignee notifications in the publishing transaction |
 | Strategy | `AssignmentStrategy`, `WorkloadStrategy`, `RoundRobinStrategy`, `TaskAssignmentService` | Select a task assignee using the requested algorithm |
 | State | `TaskStateMachine`, `TaskState` | Let the current task state validate its next move |
 | Command | `TaskCommandInvoker`, assignment, status and deletion commands | Undo a committed task operation |
 | Builder | `ProjectReportBuilder`, `ReportSection` | Assemble the sections a user picked for a project export |
+
+## Project duplication
+
+In the project list, **Duplicate** sends `POST /projects/{id}/duplicate` and opens
+the saved project. The service checks management permission on the source and
+creation permission in its workspace. It keeps an eligible source manager,
+otherwise selects the requester if eligible or falls back to the workspace owner.
+
+The existing project is the prototype. `Project.copyForDuplication()` creates
+the new project in the same workspace with its description and a copy suffix.
+`Task.copyForProject()` makes a new task for that project and a fresh subtask
+for each checklist title. The service keeps the source board order, places
+unpositioned tasks last, and assigns consecutive positions and project-local
+task identifiers. Long project titles are shortened to fit the suffix.
+
+The copy starts in PLANNING with zero progress. Tasks start in TODO, and
+checklists start incomplete. Deadlines and task/subtask assignments are empty.
+JPA gives all copied rows fresh identities and timestamps. Comments, history,
+notifications, favorites, undo commands, dependencies and saved templates stay
+with the source. The new project gets an ordinary creation audit entry.
+
+The service saves the project and tasks in one transaction. The existing task
+cascade saves the subtasks, so a failed write rolls back the entire copy.
+Template-based task creation reads the saved values directly and retains the
+existing defaults and authorization.
 
 ## Starter kits
 

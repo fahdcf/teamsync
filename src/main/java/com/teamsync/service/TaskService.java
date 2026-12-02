@@ -271,14 +271,7 @@ public class TaskService {
     }
 
     private String generateTaskIdentifier(Project project) {
-        String prefix = project.getTitle().replaceAll("[^A-Za-z0-9]", "").toUpperCase();
-        if (prefix.length() >= 3) {
-            prefix = prefix.substring(0, 3);
-        } else {
-            prefix = String.format("%-3s", prefix).replace(' ', 'X');
-        }
-        long nextNumber = taskRepository.countByProject(project) + 1;
-        return prefix + "-" + nextNumber;
+        return project.taskIdentifier(taskRepository.countByProject(project) + 1);
     }
 
     private int nextPosition(Project project) {

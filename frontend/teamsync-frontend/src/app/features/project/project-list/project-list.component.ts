@@ -122,7 +122,7 @@ import { AuthStore } from '../../../store/auth.store';
               <div class="project-options-menu" *ngIf="openProjectMenuId === project.id">
                 <button type="button" (click)="openProjectFromMenu(project, $event)">Open project</button>
                 <button type="button" (click)="openEditProject(project, $event)" [disabled]="!canManageProject(project)">Edit project</button>
-                <button type="button" (click)="duplicateProject(project, $event)" [disabled]="!canManageProject(project)">Duplicate</button>
+                <button type="button" (click)="duplicateProject(project, $event)" [disabled]="!canManageProject(project) || isProjectActionLoading">Duplicate</button>
                 <button type="button" (click)="archiveProject(project, $event)" [disabled]="!canManageProject(project) || project.status === 'ARCHIVED'">Archive</button>
               </div>
             </div>
@@ -216,7 +216,7 @@ import { AuthStore } from '../../../store/auth.store';
             <div class="project-options-menu" *ngIf="openProjectMenuId === project.id">
               <button type="button" (click)="openProjectFromMenu(project, $event)">Open project</button>
               <button type="button" (click)="openEditProject(project, $event)" [disabled]="!canManageProject(project)">Edit project</button>
-              <button type="button" (click)="duplicateProject(project, $event)" [disabled]="!canManageProject(project)">Duplicate</button>
+              <button type="button" (click)="duplicateProject(project, $event)" [disabled]="!canManageProject(project) || isProjectActionLoading">Duplicate</button>
               <button type="button" (click)="archiveProject(project, $event)" [disabled]="!canManageProject(project) || project.status === 'ARCHIVED'">Archive</button>
             </div>
           </div>
@@ -1074,30 +1074,19 @@ export default class ProjectListComponent implements OnInit, OnDestroy {
 
   duplicateProject(project: Project, event: Event): void {
     event.stopPropagation();
-    if (!this.canManageProject(project)) return;
+    if (!this.canManageProject(project) || this.isProjectActionLoading) return;
 
-    const workspaceId = project.workspaceId || project.workspace?.id || this.currentWorkspaceId;
     this.openProjectMenuId = null;
     this.projectActionError = '';
 
-    if (!workspaceId) {
-      this.projectActionError = 'Project workspace is missing.';
-      return;
-    }
-
     this.isProjectActionLoading = true;
-    this.projectService.create(workspaceId, {
-      title: `${project.title} Copy`,
-      description: project.description || '',
-      deadline: project.deadline || undefined,
-      managerId: project.manager?.id || undefined,
-    })
+    this.projectService.duplicate(project.id)
       .pipe(
         finalize(() => (this.isProjectActionLoading = false)),
         takeUntil(this.destroy$),
       )
       .subscribe({
-        next: () => this.refreshProjects(),
+        next: (copy) => this.open(copy.id),
         error: () => {
           this.projectActionError = 'Project could not be duplicated.';
         },

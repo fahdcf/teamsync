@@ -79,6 +79,18 @@ public class ProjectController {
         return projectService.findById(id, auth.getName());
     }
 
+    @Operation(summary = "Duplicate a project with its tasks and subtasks in the same workspace")
+    @ApiResponses({
+        @ApiResponse(responseCode = "201", description = "Project duplicated"),
+        @ApiResponse(responseCode = "403", description = "Project management and workspace creation permissions required"),
+        @ApiResponse(responseCode = "404", description = "Project not found")
+    })
+    @PostMapping("/projects/{id}/duplicate")
+    @ResponseStatus(HttpStatus.CREATED)
+    public ProjectResponseDTO duplicate(@PathVariable UUID id) {
+        return projectService.duplicate(id);
+    }
+
     @Operation(summary = "Update project fields")
     @ApiResponses({
         @ApiResponse(responseCode = "200", description = "Project updated"),

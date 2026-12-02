@@ -49,6 +49,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.*;
@@ -68,6 +69,7 @@ class SecurityIntegrationTests {
     @Autowired ProjectRepository projects;
     @Autowired TaskRepository tasks;
     @Autowired CommentRepository comments;
+    @Autowired SubtaskRepository subtasks;
     @Autowired NotificationRepository notifications;
     @Autowired TaskTemplateRepository templates;
     @Autowired ActivityLogRepository activityLogs;
@@ -619,6 +621,145 @@ class SecurityIntegrationTests {
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         assertThat(json.readTree(result).path("assignee").path("id").asText())
                 .isIn(owner.getId().toString(), manager.getId().toString(), member.getId().toString(), otherManager.getId().toString());
+    }
+
+    @Test void emptyProjectCopyKeepsWorkspaceAndUsesEligibleManagerFallback() throws Exception {
+        Project empty = projects.save(Project.builder().title("Empty project").workspace(workspace)
+                .manager(outsider).deadline(LocalDate.now()).progress(75).status(ProjectStatus.ARCHIVED).build());
+
+        as(admin, post("/projects/" + empty.getId() + "/duplicate")).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.title").value("Empty project Copy"))
+                .andExpect(jsonPath("$.workspaceId").value(workspace.getId().toString()))
+                .andExpect(jsonPath("$.manager.id").value(owner.getId().toString()))
+                .andExpect(jsonPath("$.status").value("PLANNING")).andExpect(jsonPath("$.progress").value(0))
+                .andExpect(jsonPath("$.deadline").doesNotExist()).andExpect(jsonPath("$.taskCount").value(0));
+        assertThat(projects.findById(empty.getId()).orElseThrow().getStatus()).isEqualTo(ProjectStatus.ARCHIVED);
+    }
+
+    @Test void duplicatesProjectWithIndependentOrderedTasksAndSubtasks() throws Exception {
+        UUID originalSubtaskId = transaction.execute(tx -> {
+            Project source = projects.findById(project.getId()).orElseThrow();
+            source.setDescription("A reusable project");
+            source.setProgress(80);
+            source.setStatus(ProjectStatus.ARCHIVED);
+            source.setDeadline(LocalDate.now().plusDays(7));
+            Task later = tasks.findById(task.getId()).orElseThrow();
+            later.setPosition(9);
+            later.setStatus(TaskStatus.DONE);
+            later.setDueDate(LocalDate.now());
+            later.setTaskIdentifier("OLD-9");
+            Task first = tasks.save(Task.builder().title("Prepare inputs").description("Check inputs")
+                    .project(source).position(3).priority(TaskPriority.HIGH).status(TaskStatus.IN_PROGRESS).build());
+            tasks.save(Task.builder().title("Unpositioned").project(source).build());
+            later.getDependencies().add(first);
+            subtasks.save(Subtask.builder().task(first).title("Collect inputs").build());
+            subtasks.save(Subtask.builder().task(later).title("Share result").build());
+            activityLogs.save(ActivityLog.builder().user(manager).action("PROJECT_UPDATED").entityType("PROJECT")
+                    .entityId(source.getId()).build());
+            return subtasks.save(Subtask.builder().task(later).title("Verify result")
+                    .completed(true).assignee(member).dueDate(LocalDate.now()).build()).getId();
+        });
+        as(manager, put(projectPath() + "/favorite")).andExpect(status().isOk());
+        long existingNotifications = notifications.count();
+        String result = as(manager, post(projectPath() + "/duplicate")).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.title").value("Private project Copy"))
+                .andExpect(jsonPath("$.description").value("A reusable project"))
+                .andExpect(jsonPath("$.workspaceId").value(workspace.getId().toString()))
+                .andExpect(jsonPath("$.manager.id").value(manager.getId().toString()))
+                .andExpect(jsonPath("$.status").value("PLANNING")).andExpect(jsonPath("$.progress").value(0))
+                .andExpect(jsonPath("$.deadline").doesNotExist()).andExpect(jsonPath("$.favorite").value(false))
+                .andExpect(jsonPath("$.taskCount").value(3)).andReturn().getResponse().getContentAsString();
+        UUID copyId = UUID.fromString(json.readTree(result).path("id").asText());
+        assertThat(copyId).isNotEqualTo(project.getId());
+        UUID copiedTaskId = transaction.execute(tx -> {
+            Project source = projects.findById(project.getId()).orElseThrow();
+            Project copy = projects.findById(copyId).orElseThrow();
+            assertThat(source.getProgress()).isEqualTo(80);
+            assertThat(copy.getCreatedAt()).isAfter(source.getCreatedAt());
+            List<Task> originals = tasks.findAllByProject(source);
+            List<Task> ordered = tasks.findAllByProject(copy).stream().sorted(Comparator.comparing(Task::getPosition)).toList();
+            assertThat(ordered).extracting(Task::getTitle).containsExactly("Prepare inputs", "Private task", "Unpositioned");
+            assertThat(ordered).extracting(Task::getPosition).containsExactly(0, 1, 2);
+            assertThat(ordered).extracting(Task::getTaskIdentifier).containsExactly("PRI-1", "PRI-2", "PRI-3");
+            for (Task copied : ordered) {
+                Task original = originals.stream().filter(candidate -> candidate.getTitle().equals(copied.getTitle())).findFirst().orElseThrow();
+                assertThat(copied.getId()).isNotEqualTo(original.getId());
+                assertThat(copied.getCreatedAt()).isAfter(original.getCreatedAt());
+                assertThat(copied.getProject().getId()).isEqualTo(copyId);
+                assertThat(copied.getDescription()).isEqualTo(original.getDescription());
+                assertThat(copied.getPriority()).isEqualTo(original.getPriority());
+                assertThat(copied.getStatus()).isEqualTo(TaskStatus.TODO);
+                assertThat(copied.getAssignee()).isNull();
+                assertThat(copied.getDueDate()).isNull();
+                assertThat(copied.getDependencies()).isEmpty();
+                assertThat(comments.countByTask(copied)).isZero();
+                assertThat(copied.getSubtasks()).extracting(Subtask::getTitle)
+                        .containsExactlyInAnyOrderElementsOf(original.getSubtasks().stream().map(Subtask::getTitle).toList());
+                for (Subtask child : copied.getSubtasks()) {
+                    assertThat(original.getSubtasks()).noneMatch(item -> item.getId().equals(child.getId()));
+                    assertThat(child.getTask().getId()).isEqualTo(copied.getId());
+                    assertThat(child.isCompleted()).isFalse();
+                    assertThat(child.getAssignee()).isNull();
+                    assertThat(child.getDueDate()).isNull();
+                }
+            }
+            return ordered.get(1).getId();
+        });
+        assertThat(activityLogs.findByEntityId(copyId)).extracting(ActivityLog::getAction).containsExactly("PROJECT_CREATED");
+        assertThat(notifications.count()).isEqualTo(existingNotifications);
+        assertThatThrownBy(() -> commands.peek(manager.getId())).isInstanceOf(IllegalStateException.class);
+        as(manager, get("/projects/" + copyId + "/templates")).andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+        as(manager, get(projectPath())).andExpect(status().isOk()).andExpect(jsonPath("$.favorite").value(true));
+        as(manager, body(put("/tasks/" + copiedTaskId), Map.of("title", "Edited copy"))).andExpect(status().isOk());
+        as(manager, delete("/tasks/" + copiedTaskId)).andExpect(status().isNoContent());
+        assertThat(tasks.findById(copiedTaskId)).isEmpty();
+        assertThat(tasks.findById(task.getId()).orElseThrow().getTitle()).isEqualTo("Private task");
+        assertThat(subtasks.findById(originalSubtaskId).orElseThrow().isCompleted()).isTrue();
+        assertThat(comments.findById(comment.getId())).isPresent();
+    }
+
+    @Test void projectDuplicationRequiresProjectManagerAccess() throws Exception {
+        long count = projects.count();
+        mvc.perform(post(projectPath() + "/duplicate")).andExpect(status().isUnauthorized());
+        as(member, post(projectPath() + "/duplicate")).andExpect(status().isForbidden());
+        as(otherManager, post(projectPath() + "/duplicate")).andExpect(status().isForbidden());
+        as(outsider, post(projectPath() + "/duplicate")).andExpect(status().isNotFound());
+        assertThat(projects.count()).isEqualTo(count);
+    }
+
+    @Test @WithMockUser
+    void failedProjectDuplicationRollsBackTheProjectAndItsChildren() {
+        subtasks.save(Subtask.builder().title("Original checklist").task(task).build());
+        SecurityContextHolder.getContext().setAuthentication(
+                UsernamePasswordAuthenticationToken.authenticated(manager.getEmail(), "unused", List.of()));
+        long beforeProjects = projects.count(), beforeTasks = tasks.count(), beforeSubtasks = subtasks.count();
+        long beforeAudits = activityLogs.count();
+        assertThatThrownBy(() -> transaction.executeWithoutResult(tx -> {
+            var copy = projectService.duplicate(project.getId());
+            assertThat(copy.getTaskCount()).isEqualTo(1);
+            assertThat(subtasks.count()).isEqualTo(beforeSubtasks + 1);
+            throw new IllegalStateException("Simulated failure after saving the copied graph");
+        })).isInstanceOf(IllegalStateException.class).hasMessage("Simulated failure after saving the copied graph");
+        assertThat(projects.count()).isEqualTo(beforeProjects);
+        assertThat(tasks.count()).isEqualTo(beforeTasks);
+        assertThat(subtasks.count()).isEqualTo(beforeSubtasks);
+        assertThat(activityLogs.count()).isEqualTo(beforeAudits);
+    }
+
+    @Test void templateFieldsAndDefaultsStillCreateAnOrdinaryTask() throws Exception {
+        String result = as(manager, body(post(projectPath() + "/templates"),
+                Map.of("templateName", "Delivery", "title", "Prepare notes", "description", "Include decisions")))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.priority").value("MEDIUM"))
+                .andReturn().getResponse().getContentAsString();
+        String templateId = json.readTree(result).path("id").asText();
+        as(member, get(projectPath() + "/templates")).andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.templateName == 'Delivery')]").isNotEmpty());
+        LocalDate before = LocalDate.now().plusDays(7);
+        String taskResult = as(manager, post("/tasks/from-template/" + templateId).param("projectId", project.getId().toString()))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.title").value("Prepare notes"))
+                .andExpect(jsonPath("$.description").value("Include decisions")).andExpect(jsonPath("$.priority").value("MEDIUM"))
+                .andExpect(jsonPath("$.status").value("TODO")).andReturn().getResponse().getContentAsString();
+        assertThat(LocalDate.parse(json.readTree(taskResult).path("dueDate").asText())).isBetween(before, LocalDate.now().plusDays(7));
     }
 
     @Test void catalogueKeepsItsResponseShapeAndReportsOnlyRetainedPatterns() throws Exception {

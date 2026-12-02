@@ -45,6 +45,10 @@ export class ProjectService {
     return this.http.post<Project>(`${this.base}/workspaces/${workspaceId}/projects`, req);
   }
 
+  duplicate(id: string): Observable<Project> {
+    return this.http.post<Project>(`${this.base}/projects/${id}/duplicate`, null);
+  }
+
   update(id: string, req: Partial<CreateProjectRequest>): Observable<Project> {
     return this.http.put<Project>(`${this.base}/projects/${id}`, req);
   }

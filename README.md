@@ -43,8 +43,8 @@ discarded report builder and custom event publisher were removed. Spring events
 notify listeners; service audit entries contain actual resource IDs. `/patterns`
 lists Singleton, Prototype, Simple Factory, Observer, Strategy, State, Command
 and Builder. The [current pattern inventory](docs/DESIGN_PATTERNS.md) explains
-workspace starter kits, checklist validation before review and completion, and
-customizable report downloads.
+workspace starter kits, project duplication with tasks and subtasks, checklist
+validation before review and completion, and customizable report downloads.
 See [the audit](docs/SECURITY_AUDIT.md) for the
 previous structure, findings, full route matrix and rollout notes.
 

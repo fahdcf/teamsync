@@ -1,6 +1,11 @@
-# Task templates
+# Project duplication
 
-TaskTemplate is a persistence entity in entity/. Its repository lives in repository/
-and its authorized workflow in service/TaskTemplateService. cloneTask copies template
-values; creating a task still goes through TaskService's validation and permissions.
-Source and destination must belong to the same project.
+`Project.copyForDuplication()` creates the new project in the same workspace.
+`Task.copyForProject()` creates each new task and a separate checklist whose
+entries point to that task. The copies start as new work with reset status,
+progress, completion, assignments and deadlines.
+
+`ProjectService.duplicate()` checks access, keeps the board order, selects an
+eligible manager and saves the copies in one transaction. Existing JPA cascade
+behavior saves each new subtask. Task templates still supply fields to the regular
+task creation workflow.

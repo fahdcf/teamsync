@@ -20,12 +20,15 @@ import com.teamsync.repository.TaskRepository;
 import com.teamsync.repository.UserRepository;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
+import org.springframework.security.access.AccessDeniedException;
 import com.teamsync.security.ResourceAuthorization;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.security.access.prepost.PreAuthorize;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.UUID;
@@ -63,6 +66,36 @@ public class ProjectService {
     @PreAuthorize("@permissions.createProject(#workspaceId)")
     public ProjectResponseDTO create(UUID workspaceId, ProjectRequestDTO request) {
         return createProject(workspaceId, request);
+    }
+
+    @PreAuthorize("@permissions.manageProject(#id)")
+    public ProjectResponseDTO duplicate(UUID id) {
+        Project source = getProject(id);
+        Workspace workspace = source.getWorkspace();
+        if (!permissions.createProject(workspace.getId())) {
+            throw new AccessDeniedException("Access denied");
+        }
+
+        User actor = permissions.currentUser();
+        User manager = source.getManager();
+        if (!isEligibleManager(manager, workspace)) {
+            manager = isEligibleManager(actor, workspace) ? actor : workspace.getOwner();
+        }
+
+        Project copy = source.copyForDuplication();
+        copy.setManager(manager);
+        Project saved = projectRepository.save(copy);
+        List<Task> orderedTasks = taskRepository.findAllByProject(source).stream()
+                .sorted(Comparator.comparing(Task::getPosition, Comparator.nullsLast(Comparator.naturalOrder()))
+                        .thenComparing(Task::getCreatedAt).thenComparing(Task::getId))
+                .toList();
+        List<Task> copies = new ArrayList<>();
+        for (int position = 0; position < orderedTasks.size(); position++) {
+            copies.add(orderedTasks.get(position).copyForProject(saved, position));
+        }
+        taskRepository.saveAll(copies);
+        activityLogService.log(actor, "PROJECT_CREATED", "PROJECT", saved.getId());
+        return toDTO(saved, null);
     }
 
     private ProjectResponseDTO createProject(UUID workspaceId, ProjectRequestDTO request) {
@@ -186,9 +219,17 @@ public class ProjectService {
         if (managerId == null) return null;
         User manager = userRepository.findById(managerId).orElseThrow(() -> new IllegalArgumentException("Invalid manager"));
         if (!permissions.participant(workspace, manager)) throw new IllegalArgumentException("Manager must belong to the workspace");
-        if (manager.getRole() != Role.PROJECT_MANAGER && manager.getRole() != Role.ADMIN
-                && !workspace.getOwner().getId().equals(manager.getId())) throw new IllegalArgumentException("Manager must have a management role or own the workspace");
+        if (!hasManagerRoleOrOwnsWorkspace(manager, workspace)) throw new IllegalArgumentException("Manager must have a management role or own the workspace");
         return manager;
+    }
+
+    private boolean isEligibleManager(User manager, Workspace workspace) {
+        return manager != null && permissions.participant(workspace, manager) && hasManagerRoleOrOwnsWorkspace(manager, workspace);
+    }
+
+    private boolean hasManagerRoleOrOwnsWorkspace(User manager, Workspace workspace) {
+        return manager.getRole() == Role.PROJECT_MANAGER || manager.getRole() == Role.ADMIN
+                || workspace.getOwner().getId().equals(manager.getId());
     }
 
     private UserResponseDTO userToDTO(User u) {

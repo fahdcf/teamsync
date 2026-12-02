@@ -7,6 +7,7 @@ import org.hibernate.annotations.CreationTimestamp;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.Locale;
 import java.util.UUID;
 
 @Entity
@@ -50,4 +51,27 @@ public class Project {
     @CreationTimestamp
     @Column(nullable = false, updatable = false)
     private LocalDateTime createdAt;
+
+    public Project copyForDuplication() {
+        String suffix = " Copy";
+        int end = Math.min(title.length(), 120 - suffix.length());
+        if (end < title.length() && Character.isHighSurrogate(title.charAt(end - 1))) {
+            end--;
+        }
+        return Project.builder()
+                .title(title.substring(0, end) + suffix)
+                .description(description)
+                .workspace(workspace)
+                .build();
+    }
+
+    public String taskIdentifier(long number) {
+        String prefix = title.replaceAll("[^A-Za-z0-9]", "").toUpperCase(Locale.ROOT);
+        if (prefix.length() >= 3) {
+            prefix = prefix.substring(0, 3);
+        } else {
+            prefix = String.format("%-3s", prefix).replace(' ', 'X');
+        }
+        return prefix + "-" + number;
+    }
 }
