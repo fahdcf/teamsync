@@ -1,4 +1,5 @@
-import { Component, Input, Output, EventEmitter, OnInit, inject } from '@angular/core';
+import { Component, DestroyRef, Input, Output, EventEmitter, OnInit, inject } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { CommonModule, DatePipe, Location } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
@@ -38,6 +39,7 @@ export default class TaskDetailComponent implements OnInit {
   private readonly authStore = inject(AuthStore);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
+  private readonly destroyRef = inject(DestroyRef);
   private readonly location = inject(Location);
 
   task: Task | null = null;
@@ -62,6 +64,7 @@ export default class TaskDetailComponent implements OnInit {
   replyText = '';
   showAssigneePicker = false;
   showOptionsMenu = false;
+  isDuplicatingTask = false;
   dependencyTaskId = '';
   actionMessage = '';
   assignmentMode: AssignmentMode = 'manual';
@@ -102,13 +105,16 @@ export default class TaskDetailComponent implements OnInit {
   }
 
   ngOnInit(): void {
-    this.load();
+    if (this.taskId) {
+      this.load();
+      return;
+    }
+    this.route.paramMap.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(params => this.load(params.get('id') || ''));
   }
 
-  load(): void {
+  load(id = this.taskId || this.route.snapshot.paramMap.get('id') || ''): void {
     this.isLoading = true;
     this.hasError = false;
-    const id = this.taskId || this.route.snapshot.paramMap.get('id') || '';
 
     this.taskService.getById(id).subscribe({
       next: (task) => {
@@ -417,21 +423,18 @@ export default class TaskDetailComponent implements OnInit {
   }
 
   duplicateTask(): void {
-    if (!this.task) return;
-    const projectId = this.task.projectId || this.task.project?.id;
-    if (!projectId) return;
-
-    this.taskService.create(projectId, {
-      title: `${this.task.title} copy`,
-      description: this.task.description || '',
-      priority: this.task.priority,
-      status: 'TODO',
-      dueDate: this.task.dueDate || undefined,
-      assigneeId: this.task.assignee?.id,
-    }).subscribe({
+    if (!this.task?.canManage || this.isDuplicatingTask) return;
+    this.isDuplicatingTask = true;
+    this.actionMessage = '';
+    this.taskService.duplicate(this.task.id).subscribe({
       next: (task) => {
+        this.isDuplicatingTask = false;
         this.showOptionsMenu = false;
         this.router.navigate(['/tasks', task.id]);
+      },
+      error: () => {
+        this.isDuplicatingTask = false;
+        this.actionMessage = 'Could not duplicate task. Try again.';
       },
     });
   }

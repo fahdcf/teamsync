@@ -1,7 +1,5 @@
 package com.teamsync.entity;
 
-import com.teamsync.patterns.creational.prototype.CloneableTask;
-
 import com.teamsync.enums.TaskPriority;
 import jakarta.persistence.*;
 import lombok.*;
@@ -15,7 +13,7 @@ import java.util.UUID;
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
-public class TaskTemplate implements CloneableTask {
+public class TaskTemplate {
 
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
@@ -40,16 +38,4 @@ public class TaskTemplate implements CloneableTask {
     private int defaultDueDays = 7;
 
     private UUID projectId;
-
-    @Override
-    public CloneableTask cloneTask() {
-        return TaskTemplate.builder()
-                .templateName(this.templateName)
-                .title(this.title)
-                .description(this.description)
-                .priority(this.priority)
-                .defaultDueDays(this.defaultDueDays)
-                .projectId(this.projectId)
-                .build();
-    }
 }

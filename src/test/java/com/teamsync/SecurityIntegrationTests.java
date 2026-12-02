@@ -49,6 +49,7 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.concurrent.*;
@@ -68,6 +69,7 @@ class SecurityIntegrationTests {
     @Autowired ProjectRepository projects;
     @Autowired TaskRepository tasks;
     @Autowired CommentRepository comments;
+    @Autowired SubtaskRepository subtasks;
     @Autowired NotificationRepository notifications;
     @Autowired TaskTemplateRepository templates;
     @Autowired ActivityLogRepository activityLogs;
@@ -300,6 +302,143 @@ class SecurityIntegrationTests {
         assertThat(restored.get("title").asText()).isEqualTo(task.getTitle());
         assertThat(restored.get("subtasks")).hasSize(1);
         assertThat(restored.get("commentCount").asInt()).isEqualTo(1);
+    }
+
+    @Test void duplicatesTaskWithIndependentSubtasksAndFreshBoardMetadata() throws Exception {
+        UUID sourceSubtaskId = transaction.execute(tx -> {
+            Task source = tasks.findById(task.getId()).orElseThrow();
+            source.setDescription("Repeat this process");
+            source.setPriority(TaskPriority.HIGH);
+            source.setStatus(TaskStatus.DONE);
+            source.setDueDate(LocalDate.now().minusDays(1));
+            source.setTaskIdentifier("PRI-3");
+            source.setPosition(8);
+            Task dependency = tasks.save(Task.builder().title("Old dependency").project(source.getProject())
+                    .status(TaskStatus.DONE).build());
+            source.getDependencies().add(dependency);
+            activityLogs.save(ActivityLog.builder().action("TASK_UPDATED").entityType("TASK")
+                    .entityId(source.getId()).user(manager).build());
+            Subtask checklist = subtasks.save(Subtask.builder().title("Review output").task(source)
+                    .completed(true).assignee(member).dueDate(LocalDate.now()).build());
+            subtasks.save(Subtask.builder().title("Save evidence").task(source).completed(true).build());
+            return checklist.getId();
+        });
+
+        String result = as(manager, post(taskPath() + "/duplicate")).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.title").value("Private task copy"))
+                .andExpect(jsonPath("$.description").value("Repeat this process"))
+                .andExpect(jsonPath("$.priority").value("HIGH")).andExpect(jsonPath("$.status").value("TODO"))
+                .andExpect(jsonPath("$.projectId").value(project.getId().toString()))
+                .andExpect(jsonPath("$.taskIdentifier").value("PRI-4")).andExpect(jsonPath("$.position").value(9))
+                .andExpect(jsonPath("$.dueDate").doesNotExist()).andExpect(jsonPath("$.assignee").doesNotExist())
+                .andExpect(jsonPath("$.commentCount").value(0)).andExpect(jsonPath("$.subtasks.length()").value(2))
+                .andReturn().getResponse().getContentAsString();
+        JsonNode response = json.readTree(result);
+        UUID copyId = UUID.fromString(response.path("id").asText());
+        assertThat(copyId).isNotEqualTo(task.getId());
+        assertThat(response.path("subtasks")).allSatisfy(item -> {
+            assertThat(item.path("taskId").asText()).isEqualTo(copyId.toString());
+            assertThat(item.path("completed").asBoolean()).isFalse();
+            assertThat(item.path("assignee").isNull()).isTrue();
+            assertThat(item.path("dueDate").isNull()).isTrue();
+        });
+        Set<UUID> sourceSubtaskIds = transaction.execute(tx -> tasks.findById(task.getId()).orElseThrow()
+                .getSubtasks().stream().map(Subtask::getId).collect(java.util.stream.Collectors.toSet()));
+        JsonNode copiedChecklist = null;
+        for (JsonNode item : response.path("subtasks")) {
+            assertThat(sourceSubtaskIds).doesNotContain(UUID.fromString(item.path("id").asText()));
+            if (item.path("title").asText().equals("Review output")) copiedChecklist = item;
+        }
+        assertThat(copiedChecklist).isNotNull();
+        String copiedChecklistPath = "/tasks/" + copyId + "/subtasks/" + copiedChecklist.path("id").asText();
+        transaction.executeWithoutResult(tx -> {
+            Task source = tasks.findById(task.getId()).orElseThrow();
+            Task copy = tasks.findById(copyId).orElseThrow();
+            assertThat(source.getDependencies()).hasSize(1);
+            assertThat(copy.getDependencies()).isEmpty();
+            assertThat(copy.getCreatedAt()).isAfter(source.getCreatedAt());
+        });
+        assertThat(activityLogs.findByEntityId(copyId)).extracting(ActivityLog::getAction).containsExactly("TASK_CREATED");
+        as(manager, body(put(copiedChecklistPath), Map.of("title", "Edited copy"))).andExpect(status().isOk());
+        as(manager, delete(copiedChecklistPath)).andExpect(status().isNoContent());
+        assertThat(subtasks.findById(sourceSubtaskId).orElseThrow().getTitle()).isEqualTo("Review output");
+        assertThat(subtasks.findById(sourceSubtaskId).orElseThrow().isCompleted()).isTrue();
+        assertThat(comments.findById(comment.getId())).isPresent();
+    }
+
+    @Test void duplicatesTaskWithoutSubtasksAndKeepsLongCopyTitleValid() throws Exception {
+        transaction.executeWithoutResult(tx -> tasks.findById(task.getId()).orElseThrow().setTitle("A".repeat(94) + "😀1234"));
+        as(owner, post(taskPath() + "/duplicate")).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.title").value("A".repeat(94) + " copy"))
+                .andExpect(jsonPath("$.subtasks").isEmpty());
+    }
+
+    @Test void duplicateRequiresAccessAndProjectManagementPermission() throws Exception {
+        long before = tasks.count();
+        mvc.perform(post(taskPath() + "/duplicate")).andExpect(status().isUnauthorized());
+        as(member, post(taskPath() + "/duplicate")).andExpect(status().isForbidden());
+        as(otherManager, post(taskPath() + "/duplicate")).andExpect(status().isForbidden());
+        as(outsider, post(taskPath() + "/duplicate")).andExpect(status().isNotFound());
+        assertThat(tasks.count()).isEqualTo(before);
+    }
+
+    @Test void concurrentCreationAndDuplicationAllocateDifferentIdentifiersAndPositions() throws Exception {
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            Future<String> create = executor.submit(() -> {
+                if (!start.await(10, TimeUnit.SECONDS)) throw new AssertionError("Test start timed out");
+                return as(manager, body(post(projectPath() + "/tasks"), Map.of("title", "Regular task")))
+                        .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+            });
+            Future<String> duplicate = executor.submit(() -> {
+                if (!start.await(10, TimeUnit.SECONDS)) throw new AssertionError("Test start timed out");
+                return as(manager, post(taskPath() + "/duplicate")).andExpect(status().isCreated())
+                        .andReturn().getResponse().getContentAsString();
+            });
+            start.countDown();
+            JsonNode created = json.readTree(create.get(15, TimeUnit.SECONDS));
+            JsonNode copied = json.readTree(duplicate.get(15, TimeUnit.SECONDS));
+            assertThat(List.of(created.path("taskIdentifier").asText(), copied.path("taskIdentifier").asText()))
+                    .containsExactlyInAnyOrder("PRI-2", "PRI-3");
+            assertThat(List.of(created.path("position").asInt(), copied.path("position").asInt()))
+                    .containsExactlyInAnyOrder(1, 2);
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test @WithMockUser
+    void duplicationRollsBackTaskSubtasksAndCreationAuditTogether() {
+        subtasks.save(Subtask.builder().title("Rollback checklist").task(task).build());
+        SecurityContextHolder.getContext().setAuthentication(
+                UsernamePasswordAuthenticationToken.authenticated(manager.getEmail(), "unused", List.of()));
+        long beforeSubtasks = subtasks.count();
+        UUID copyId = transaction.execute(tx -> {
+            var copy = taskService.duplicate(task.getId());
+            assertThat(copy.getSubtasks()).hasSize(1);
+            assertThat(subtasks.count()).isEqualTo(beforeSubtasks + 1);
+            assertThat(activityLogs.findByEntityId(copy.getId())).hasSize(1);
+            tx.setRollbackOnly();
+            return copy.getId();
+        });
+        assertThat(tasks.findById(copyId)).isEmpty();
+        assertThat(subtasks.count()).isEqualTo(beforeSubtasks);
+        assertThat(activityLogs.findByEntityId(copyId)).isEmpty();
+    }
+
+    @Test void savedTemplateStillSuppliesFieldsToTheRegularCreateWorkflow() throws Exception {
+        TaskTemplate saved = templates.save(TaskTemplate.builder().templateName("Checklist template")
+                .title("Write notes").description("Include decisions").priority(TaskPriority.LOW)
+                .defaultDueDays(0).projectId(project.getId()).build());
+        LocalDate before = LocalDate.now();
+        String result = as(manager, post("/tasks/from-template/" + saved.getId()).param("projectId", project.getId().toString()))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.title").value("Write notes"))
+                .andExpect(jsonPath("$.description").value("Include decisions"))
+                .andExpect(jsonPath("$.priority").value("LOW")).andExpect(jsonPath("$.status").value("TODO"))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(LocalDate.parse(json.readTree(result).path("dueDate").asText())).isBetween(before, LocalDate.now());
+        assertThat(templates.findById(saved.getId()).orElseThrow().getTitle()).isEqualTo("Write notes");
     }
 
     @Test @WithMockUser(username="missing@test.example")

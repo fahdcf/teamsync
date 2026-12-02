@@ -121,6 +121,18 @@ public class TaskController {
         return taskService.findById(id);
     }
 
+    @Operation(summary = "Duplicate a task and its subtasks in the same project")
+    @ApiResponses({
+        @ApiResponse(responseCode = "201", description = "Task duplicated"),
+        @ApiResponse(responseCode = "403", description = "Project management permission required"),
+        @ApiResponse(responseCode = "404", description = "Task not found")
+    })
+    @PostMapping("/tasks/{id}/duplicate")
+    @ResponseStatus(HttpStatus.CREATED)
+    public TaskResponseDTO duplicate(@PathVariable UUID id) {
+        return taskService.duplicate(id);
+    }
+
     @Operation(summary = "Update task fields (title, description, priority, dueDate)")
     @ApiResponses({
         @ApiResponse(responseCode = "200", description = "Task updated"),
@@ -263,7 +275,7 @@ public class TaskController {
         return taskService.autoAssign(projectId, request.getTaskId(), strategy);
     }
 
-    @Operation(summary = "Save a task structure as a reusable template (Prototype pattern)")
+    @Operation(summary = "Save a task structure as a reusable template")
     @ApiResponse(responseCode = "201", description = "Template saved")
     @PostMapping("/projects/{id}/templates")
     @ResponseStatus(HttpStatus.CREATED)
@@ -280,7 +292,7 @@ public class TaskController {
         return templateService.listTemplates(id);
     }
 
-    @Operation(summary = "Create a task by cloning a template (Prototype pattern)")
+    @Operation(summary = "Create a task from a saved template")
     @ApiResponses({
         @ApiResponse(responseCode = "201", description = "Task created from template"),
         @ApiResponse(responseCode = "404", description = "Template not found")
